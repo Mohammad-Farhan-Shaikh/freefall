@@ -81,10 +81,17 @@ def test_a_wrong_or_failed_download_never_looks_installed(files):
 
 
 def test_an_oversized_download_is_rejected(files):
-    oversized = {**files, "a.onnx": b"x" * 5001}
+    class OversizedStream(httpx.SyncByteStream):
+        def __iter__(self):
+            yield b"x" * local_speech.CHUNK
+            raise AssertionError("Requested another chunk after oversized chunk")
 
-    with pytest.raises(local_speech.LocalSpeechError, match="not the expected"):
-        local_speech.install(SPEC, http=web(oversized))
+    def handler(request):
+        return httpx.Response(200, stream=OversizedStream())
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(local_speech.LocalSpeechError, match="not the expected"):
+            local_speech.install(SPEC, http=client)
 
     assert not local_speech.installed(SPEC)
     assert not list(local_speech.model_dir(SPEC).glob("*.part"))
